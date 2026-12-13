@@ -1,0 +1,64 @@
+name: Proof km-fw1
+
+on:
+  push:
+    branches:
+      - 'proof/km-fw1-*'
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  repeat:
+    name: Repeat ${{ matrix.variant }} on ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-15-intel, windows-latest]
+        variant: [as-is, slow-poll]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - name: Slow the cluster state poll (diagnostic probe, test file only)
+        if: matrix.variant == 'slow-poll'
+        run: |
+          sed -i.bak 's/s.Cfg.ClusterStatePollInterval.SetForTest(50 \* time.Millisecond)/s.Cfg.ClusterStatePollInterval.SetForTest(1 * time.Second)/' pkg/mcp/mcp_watch_test.go
+          grep -n 'ClusterStatePollInterval.SetForTest' pkg/mcp/mcp_watch_test.go
+      - name: Run the metrics subtest repeatedly
+        env:
+          COUNT: ${{ matrix.variant == 'slow-poll' && '10' || '50' }}
+        run: |
+          set +e
+          go test -race -count="$COUNT" -v -run 'TestWatchClusterState/TestDetectsMetricsServerClusterStateChange' ./pkg/mcp > out.txt 2>&1
+          rc=$?
+          grep -E 'mcp_watch_test.go:[0-9]+|^\s*--- (FAIL|PASS): TestWatchClusterState/TestDetectsMetricsServerClusterStateChange/with_target_compatibility_filtering_enabled/metrics_tools_are_removed' out.txt | head -40
+          echo "removal subtest PASS: $(grep -cE -- '--- PASS: TestWatchClusterState/TestDetectsMetricsServerClusterStateChange/with_target_compatibility_filtering_enabled/metrics_tools_are_removed' out.txt)"
+          echo "removal subtest FAIL: $(grep -cE -- '--- FAIL: TestWatchClusterState/TestDetectsMetricsServerClusterStateChange/with_target_compatibility_filtering_enabled/metrics_tools_are_removed' out.txt)"
+          tail -5 out.txt
+          exit $rc
+
+  suite:
+    name: Package tests on ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-15-intel, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - name: Test pkg/mcp and internal
+        run: go test -race -count=1 ./pkg/mcp/... ./internal/...
