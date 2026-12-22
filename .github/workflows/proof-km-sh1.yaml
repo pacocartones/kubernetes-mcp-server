@@ -1,0 +1,45 @@
+name: Proof km-SH1
+
+on:
+  push:
+    branches:
+      - 'pc/km-SH1-proof'
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  repeat:
+    name: ${{ matrix.leg.name }} on ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-15]
+        leg:
+          - {name: red, sha: 356014519200fdb17e10ad19f4054cd779b13805}
+          - {name: green, sha: 603a27bef6fb781dc3a866e4494630a010fff3dc}
+          - {name: revert, sha: de5bddcff109b5472d21338a3e7df60eb76a85c3}
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ matrix.leg.sha }}
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - name: Run the stdio SIGHUP test 10 times
+        run: |
+          git log -1 --format='tested %H'
+          set +e
+          go test -race -count=10 -v -run 'TestStdioSIGHUP' ./pkg/kubernetes-mcp-server/cmd > out.txt 2>&1
+          rc=$?
+          head -60 out.txt
+          echo "PASS: $(grep -c -- '^--- PASS: TestStdioSIGHUP' out.txt)"
+          echo "FAIL: $(grep -c -- '^--- FAIL: TestStdioSIGHUP' out.txt)"
+          tail -5 out.txt
+          exit $rc
