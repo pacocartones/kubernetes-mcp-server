@@ -18,7 +18,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-15]
+        os: [macos-15-intel]
         leg:
           - {name: red, sha: 356014519200fdb17e10ad19f4054cd779b13805}
           - {name: green, sha: 603a27bef6fb781dc3a866e4494630a010fff3dc}
