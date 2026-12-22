@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -30,6 +31,21 @@ import (
 	"k8s.io/klog/v2"
 	"k8s.io/klog/v2/textlogger"
 )
+
+// runAsServerEnv makes the test binary run the server instead of the tests.
+const runAsServerEnv = "TEST_RUN_AS_MCP_SERVER"
+
+// TestMain lets a test start this binary as a real server process.
+func TestMain(m *testing.M) {
+	if os.Getenv(runAsServerEnv) != "" {
+		streams := genericiooptions.IOStreams{In: os.Stdin, Out: os.Stdout, ErrOut: os.Stderr}
+		if err := NewMCPServer(streams).Execute(); err != nil {
+			os.Exit(1)
+		}
+		os.Exit(0)
+	}
+	os.Exit(m.Run())
+}
 
 // baseSIGHUPSetup contains common setup for SIGHUP tests
 type baseSIGHUPSetup struct {
@@ -885,4 +901,55 @@ func (s *HTTPSIGHUPSuite) TestSIGHUPIgnoredWithoutConfig() {
 
 func TestHTTPSIGHUP(t *testing.T) {
 	suite.Run(t, new(HTTPSIGHUPSuite))
+}
+
+// StdioSIGHUPSuite tests SIGHUP on a stdio server running in its own process,
+// so an unhandled SIGHUP ends that process and not the test binary.
+type StdioSIGHUPSuite struct {
+	suite.Suite
+	*baseSIGHUPSetup
+}
+
+func (s *StdioSIGHUPSuite) SetupTest() {
+	s.baseSIGHUPSetup = setupSIGHUPTest(s.T())
+}
+
+func (s *StdioSIGHUPSuite) TearDownTest() {
+	s.teardown()
+}
+
+// TestSIGHUPIgnoredWithoutConfig is the stdio twin of the HTTP test above.
+// It needs no waits: Connect returns once the server has answered initialize,
+// and Close returns once the process has ended.
+func (s *StdioSIGHUPSuite) TestSIGHUPIgnoredWithoutConfig() {
+	executable, err := os.Executable()
+	s.Require().NoError(err)
+	cmd := exec.Command(executable)
+	cmd.Env = append(os.Environ(),
+		runAsServerEnv+"=1",
+		"KUBECONFIG="+s.kubeconfigPath,
+		config.ConfigPathEnvName+"=",
+	)
+
+	client := sdk.NewClient(&sdk.Implementation{Name: "test", Version: "1.0.0"}, nil)
+	session, err := client.Connect(s.T().Context(), &sdk.CommandTransport{
+		Command:           cmd,
+		TerminateDuration: time.Minute, // only a backstop, reached if the server hangs
+	}, nil)
+	s.Require().NoError(err, "stdio server did not start")
+
+	s.Require().NoError(cmd.Process.Signal(syscall.SIGHUP))
+	_, listErr := session.ListTools(s.T().Context(), nil)
+	_ = session.Close()
+
+	s.Run("no-config server ends on its own, not by SIGHUP", func() {
+		s.Equal("exit status 0", cmd.ProcessState.String())
+	})
+	s.Run("no-config server keeps answering after SIGHUP", func() {
+		s.NoError(listErr)
+	})
+}
+
+func TestStdioSIGHUP(t *testing.T) {
+	suite.Run(t, new(StdioSIGHUPSuite))
 }
