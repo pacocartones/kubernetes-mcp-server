@@ -38,7 +38,7 @@ jobs:
           set +e
           go test -race -count=10 -v -run 'TestStdioSIGHUP' ./pkg/kubernetes-mcp-server/cmd > out.txt 2>&1
           rc=$?
-          head -60 out.txt
+          grep -v '^go: downloading' out.txt | grep -m2 -A8 'Error Trace'
           echo "PASS: $(grep -c -- '^--- PASS: TestStdioSIGHUP' out.txt)"
           echo "FAIL: $(grep -c -- '^--- FAIL: TestStdioSIGHUP' out.txt)"
           tail -5 out.txt
