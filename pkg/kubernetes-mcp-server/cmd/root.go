@@ -299,13 +299,6 @@ func (m *MCPServerOptions) Run(ctx context.Context) error {
 		return internalhttp.Serve(ctx, mcpServer, cfgState, oauthState)
 	}
 
-	// As in internalhttp.Serve: registering SIGHUP overrides Go's default
-	// disposition (terminate), so without a config it is ignored, as documented.
-	// With one, the reload handler above gets its own copy.
-	sigHupCh := make(chan os.Signal, 1)
-	signal.Notify(sigHupCh, syscall.SIGHUP)
-	defer signal.Stop(sigHupCh)
-
 	if err := mcpServer.ServeStdio(ctx); err != nil && !errors.Is(err, context.Canceled) {
 		return err
 	}
