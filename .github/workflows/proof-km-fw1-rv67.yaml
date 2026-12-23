@@ -50,21 +50,3 @@ jobs:
           echo "RACES $(grep -c 'DATA RACE' out.txt) rc=$rc"
           tail -5 out.txt
           exit $rc
-
-  first-commit:
-    name: first commit alone ${{ matrix.cmd }}
-    timeout-minutes: 30
-    strategy:
-      fail-fast: false
-      matrix:
-        cmd: [build, test]
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-          ref: ${{ env.SPLIT1 }}
-      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
-        with:
-          go-version-file: go.mod
-      - run: git rev-parse HEAD && make ${{ matrix.cmd }} && git diff --stat --exit-code

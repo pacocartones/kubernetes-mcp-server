@@ -74,7 +74,9 @@ func (r *rig) read() []string {
 	out := []string{}
 	if l, err := r.d.ServerGroups(); err == nil {
 		for _, g := range l.Groups {
-			out = append(out, g.Name)
+			if g.Name != "" { // the client adds the unnamed core group
+				out = append(out, g.Name)
+			}
 		}
 	}
 	return out
