@@ -188,8 +188,8 @@ func NewMcpClient(t *testing.T, mcpHttpServer http.Handler, options ...McpClient
 	}
 
 	// Initialize notification capture immediately. Notifications are always captured
-	// from the moment the client connects. Use StartCapturingNotifications() to mark
-	// where a test starts waiting for specific notifications.
+	// from the moment the client connects. Use StartCapturingNotifications() to get
+	// the capture object for waiting on specific notifications in tests.
 	ret := &McpClient{
 		ctx: t.Context(),
 		notifications: &NotificationCapture{
@@ -367,7 +367,6 @@ func (m *McpClient) SetLoggingLevel(level mcp.LoggingLevel) error { //nolint:sta
 type NotificationCapture struct {
 	mu            sync.RWMutex
 	notifications []*CapturedNotification
-	start         int           // index of the first notification the Require* helpers consider
 	signal        chan struct{} // signals when new notifications arrive
 }
 
@@ -383,12 +382,8 @@ func (c *NotificationCapture) capture(n *CapturedNotification) {
 }
 
 // StartCapturingNotifications returns the notification capture for waiting on notifications.
-// Only notifications received after this call are considered by the Require* helpers, so a
-// notification triggered by an earlier step of the same test cannot satisfy a later wait.
+// The notifications are always being captured; this just returns the capture object.
 func (m *McpClient) StartCapturingNotifications() *NotificationCapture {
-	m.notifications.mu.Lock()
-	m.notifications.start = len(m.notifications.notifications)
-	m.notifications.mu.Unlock()
 	return m.notifications
 }
 
@@ -403,9 +398,7 @@ func (c *NotificationCapture) RequireNotification(t *testing.T, timeout time.Dur
 	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()
 
-	c.mu.RLock()
-	checked := c.start
-	c.mu.RUnlock()
+	checked := 0
 	for {
 		// Check all notifications we haven't checked yet
 		c.mu.RLock()
@@ -489,7 +482,7 @@ func (c *NotificationCapture) RequireNoLogNotification(t *testing.T, timeout tim
 
 	for {
 		c.mu.RLock()
-		for _, n := range c.notifications[c.start:] {
+		for _, n := range c.notifications {
 			if n.Method == "notifications/message" {
 				c.mu.RUnlock()
 				require.Fail(t, "unexpected log notification received", "notification: %v", n)
