@@ -132,10 +132,9 @@ func (w *ClusterState) Watch(ctx context.Context, onChange func() error) {
 						if err := onChange(); err != nil {
 							logger.Error(err, "Failed to reload")
 						} else {
-							// Keep the state that triggered this reload. A state captured now could
-							// include a change that the reload did not see, and no poll would notice it.
+							next := w.captureState()
 							w.mu.Lock()
-							w.lastKnownState = current
+							w.lastKnownState = next
 							w.mu.Unlock()
 							logger.V(2).Info("Reload completed")
 						}
