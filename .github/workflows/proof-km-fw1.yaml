@@ -16,7 +16,7 @@ env:
   RED: 7a6cf41f449f91773f4e739e2d471813fdbc8ae1
   GREEN: c387ce7466cfb017785b2e75b4ed1bd327867dc4
   OLDFIX: e8f7e7e267bc53075e63fd5c86ca7b20efb38324
-  REVERT: e9286f0e1ad1efeafc970da60ea83f77884b3a5c
+  REVERT: 0ed59d1a82804fd1ba897a72c8734f709ba78ac1
   T: TestWatchClusterState/TestDetectsMetricsServerClusterStateChange
 
 jobs:
@@ -34,6 +34,8 @@ jobs:
           - {leg: GREEN, os: macos-15-intel, mode: load, burn: 3}
           - {leg: GREEN, os: windows-latest, mode: load, burn: 1}
           - {leg: OLDFIX, os: windows-latest, mode: load, burn: 1}
+          - {leg: REVERT, os: ubuntu-latest, mode: slow-poll, burn: 0}
+          - {leg: REVERT, os: windows-latest, mode: load, burn: 1}
           - {leg: GREEN, os: ubuntu-latest, mode: slow-poll, burn: 0}
           - {leg: GREEN, os: macos-15-intel, mode: slow-poll, burn: 0}
           - {leg: GREEN, os: windows-latest, mode: slow-poll, burn: 0}
