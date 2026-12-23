@@ -1,0 +1,60 @@
+name: Proof km-SH1 v2
+
+on:
+  push:
+    branches:
+      - 'pc/km-SH1-v2-proof'
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  proof:
+    name: ${{ matrix.leg.name }} on ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-15-intel]
+        leg:
+          - {name: red, sha: d6d171a8e28606f0531e2a27c4054ed3e4af94ae}
+          - {name: green, sha: fc151050a2d4f8956800255c30c925c1c7a8d46d}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          path: harness
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ matrix.leg.sha }}
+          persist-credentials: false
+          path: src
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: src/go.mod
+          cache-dependency-path: src/go.sum
+      - name: Terminal and client scenarios
+        working-directory: src
+        run: |
+          git log -1 --format='tested %H'
+          go build -o "$RUNNER_TEMP/server" ./cmd/kubernetes-mcp-server
+          cp ../harness/proof/zz_proof_test.go.txt pkg/kubernetes-mcp-server/cmd/zz_proof_test.go
+          export SERVER_BIN="$RUNNER_TEMP/server" SCENARIOS="$GITHUB_WORKSPACE/harness/proof/scenarios.py" REPO="$PWD"
+          go test -count=1 -v -run TestZZProof ./pkg/kubernetes-mcp-server/cmd 2>&1 | grep -v '^go: downloading'
+          rm pkg/kubernetes-mcp-server/cmd/zz_proof_test.go
+      - name: Run the stdio SIGHUP test 10 times
+        if: ${{ !cancelled() }}
+        working-directory: src
+        run: |
+          set +e
+          go test -race -count=10 -v -run 'TestStdioSIGHUP' ./pkg/kubernetes-mcp-server/cmd > out.txt 2>&1
+          rc=$?
+          grep -m2 -A8 'Error Trace' out.txt
+          echo "PASS: $(grep -c -- '^--- PASS: TestStdioSIGHUP' out.txt)"
+          echo "FAIL: $(grep -c -- '^--- FAIL: TestStdioSIGHUP' out.txt)"
+          exit $rc
