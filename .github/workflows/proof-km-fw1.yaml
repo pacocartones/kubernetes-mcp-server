@@ -20,19 +20,15 @@ env:
 
 jobs:
   repeat:
-    name: ${{ matrix.leg }} ${{ matrix.mode }} ${{ matrix.os }}
+    name: ${{ matrix.leg }} ${{ matrix.mode }} x${{ matrix.burn }} ${{ matrix.os }}
     timeout-minutes: 40
     strategy:
       fail-fast: false
       matrix:
-        leg: [RED, GREEN]
-        os: [ubuntu-latest, macos-15-intel, windows-latest]
-        mode: [load, slow-poll]
         include:
-          - {leg: REVERT, os: macos-15-intel, mode: load}
-          - {leg: REVERT, os: ubuntu-latest, mode: slow-poll}
-          - {leg: GREEN, os: ubuntu-latest, mode: mutant-tools-never-removed}
-          - {leg: GREEN, os: ubuntu-latest, mode: mutant-second-reload-lost}
+          - {leg: RED, os: windows-latest, mode: load, burn: 3}
+          - {leg: RED, os: windows-latest, mode: load, burn: 1}
+          - {leg: GREEN, os: windows-latest, mode: load, burn: 1}
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -58,7 +54,7 @@ jobs:
           COUNT=10; PIDS=
           if [ "${{ matrix.mode }}" = load ]; then
             COUNT=100
-            for i in $(seq 1 $((3 * $(getconf _NPROCESSORS_ONLN 2>/dev/null || echo 4)))); do (while :; do :; done) & PIDS="$PIDS $!"; done
+            for i in $(seq 1 $((${{ matrix.burn }} * $(getconf _NPROCESSORS_ONLN 2>/dev/null || echo 4)))); do (while :; do :; done) & PIDS="$PIDS $!"; done
           fi
           cd pkg/mcp
           ../../watch.test.exe -test.count=$COUNT -test.timeout=35m -test.v -test.run "$T" > ../../out.txt 2>&1
@@ -70,23 +66,6 @@ jobs:
           echo "RESULT removal PASS=$(grep -cE -- '--- PASS: .*/metrics_tools_are_removed' out.txt) FAIL=$(grep -cE -- '--- FAIL: .*/metrics_tools_are_removed' out.txt)"
           echo "RESULT failing lines:"; grep -oE '^ +(mcp_watch_test|mcp)\.go:[0-9]+' out.txt | sort | uniq -c
           grep -E -A8 '^ +(mcp_watch_test|mcp)\.go:[0-9]+' out.txt | head -24
+          echo 'RESULT panic or fatal:'; grep -nE -A25 '^(panic|fatal|runtime:|SIG|Exit)' out.txt | head -60
+          echo 'RESULT tail:'; tail -15 out.txt | cut -c1-300
           exit $rc
-
-  suite:
-    name: GREEN suite ${{ matrix.os }}
-    timeout-minutes: 40
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [macos-15-intel, windows-latest]
-    runs-on: ${{ matrix.os }}
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-          ref: ${{ env.GREEN }}
-      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
-        with:
-          go-version-file: go.mod
-      - name: Full tests
-        run: go test -race -count=1 ./...
