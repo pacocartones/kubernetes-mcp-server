@@ -1,0 +1,92 @@
+name: Proof km-fw1
+
+on:
+  push:
+    branches:
+      - 'pc/km-FW1-proof'
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+env:
+  RED: 7a6cf41f449f91773f4e739e2d471813fdbc8ae1
+  GREEN: e8f7e7e267bc53075e63fd5c86ca7b20efb38324
+  REVERT: e9286f0e1ad1efeafc970da60ea83f77884b3a5c
+  T: TestWatchClusterState/TestDetectsMetricsServerClusterStateChange
+
+jobs:
+  repeat:
+    name: ${{ matrix.leg }} ${{ matrix.mode }} ${{ matrix.os }}
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        leg: [RED, GREEN]
+        os: [ubuntu-latest, macos-15-intel, windows-latest]
+        mode: [load, slow-poll]
+        include:
+          - {leg: REVERT, os: macos-15-intel, mode: load}
+          - {leg: REVERT, os: ubuntu-latest, mode: slow-poll}
+          - {leg: GREEN, os: ubuntu-latest, mode: mutant-tools-never-removed}
+          - {leg: GREEN, os: ubuntu-latest, mode: mutant-second-reload-lost}
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: ${{ env[matrix.leg] }}
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - name: Apply the probe or mutant
+        run: |
+          case "${{ matrix.mode }}" in
+            slow-poll) sed -i.bak 's/ClusterStatePollInterval.SetForTest(50 \* time.Millisecond)/ClusterStatePollInterval.SetForTest(1 * time.Second)/' pkg/mcp/mcp_watch_test.go ;;
+            mutant-tools-never-removed) sed -i.bak 's/^\tremove(toRemove...)$/\t_ = toRemove/' pkg/mcp/mcp.go ;;
+            mutant-second-reload-lost) sed -i.bak 's/^\t\t\t\tif changed {$/\t\t\t\tif changed \&\& len(current.apiGroups) >= len(w.lastKnownState.apiGroups) {/' pkg/kubernetes/watcher/cluster.go ;;
+          esac
+          git diff --stat; git diff -U0 | grep -E '^[+-]' || true
+          if [ "${{ matrix.mode }}" != load ]; then ! git diff --quiet; fi
+      - name: Repeat the test
+        run: |
+          set +e
+          go test -race -c -o watch.test.exe ./pkg/mcp || exit 9
+          COUNT=10; PIDS=
+          if [ "${{ matrix.mode }}" = load ]; then
+            COUNT=100
+            for i in $(seq 1 $((3 * $(getconf _NPROCESSORS_ONLN 2>/dev/null || echo 4)))); do (while :; do :; done) & PIDS="$PIDS $!"; done
+          fi
+          cd pkg/mcp
+          ../../watch.test.exe -test.count=$COUNT -test.timeout=35m -test.v -test.run "$T" > ../../out.txt 2>&1
+          rc=$?
+          cd ../..
+          [ -n "$PIDS" ] && kill $PIDS
+          echo "RESULT head=$(git rev-parse HEAD) count=$COUNT rc=$rc"
+          echo "RESULT whole test PASS=$(grep -cE "^ +--- PASS: $T " out.txt) FAIL=$(grep -cE "^ +--- FAIL: $T " out.txt)"
+          echo "RESULT removal PASS=$(grep -cE -- '--- PASS: .*/metrics_tools_are_removed' out.txt) FAIL=$(grep -cE -- '--- FAIL: .*/metrics_tools_are_removed' out.txt)"
+          echo "RESULT failing lines:"; grep -oE '^ +(mcp_watch_test|mcp)\.go:[0-9]+' out.txt | sort | uniq -c
+          grep -E -A8 '^ +(mcp_watch_test|mcp)\.go:[0-9]+' out.txt | head -24
+          exit $rc
+
+  suite:
+    name: GREEN suite ${{ matrix.os }}
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-15-intel, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: ${{ env.GREEN }}
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - name: Full tests
+        run: go test -race -count=1 ./...
