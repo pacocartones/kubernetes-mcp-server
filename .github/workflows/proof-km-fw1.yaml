@@ -14,7 +14,8 @@ defaults:
 
 env:
   RED: 7a6cf41f449f91773f4e739e2d471813fdbc8ae1
-  GREEN: e8f7e7e267bc53075e63fd5c86ca7b20efb38324
+  GREEN: c387ce7466cfb017785b2e75b4ed1bd327867dc4
+  OLDFIX: e8f7e7e267bc53075e63fd5c86ca7b20efb38324
   REVERT: e9286f0e1ad1efeafc970da60ea83f77884b3a5c
   T: TestWatchClusterState/TestDetectsMetricsServerClusterStateChange
 
@@ -26,9 +27,18 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - {leg: RED, os: windows-latest, mode: load, burn: 3}
+          - {leg: RED, os: ubuntu-latest, mode: load, burn: 3}
+          - {leg: RED, os: macos-15-intel, mode: load, burn: 3}
           - {leg: RED, os: windows-latest, mode: load, burn: 1}
+          - {leg: GREEN, os: ubuntu-latest, mode: load, burn: 3}
+          - {leg: GREEN, os: macos-15-intel, mode: load, burn: 3}
           - {leg: GREEN, os: windows-latest, mode: load, burn: 1}
+          - {leg: OLDFIX, os: windows-latest, mode: load, burn: 1}
+          - {leg: GREEN, os: ubuntu-latest, mode: slow-poll, burn: 0}
+          - {leg: GREEN, os: macos-15-intel, mode: slow-poll, burn: 0}
+          - {leg: GREEN, os: windows-latest, mode: slow-poll, burn: 0}
+          - {leg: GREEN, os: ubuntu-latest, mode: mutant-tools-never-removed, burn: 0}
+          - {leg: GREEN, os: ubuntu-latest, mode: mutant-second-reload-lost, burn: 0}
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -53,7 +63,7 @@ jobs:
           go test -race -c -o watch.test.exe ./pkg/mcp || exit 9
           COUNT=10; PIDS=
           if [ "${{ matrix.mode }}" = load ]; then
-            COUNT=100
+            COUNT=500
             for i in $(seq 1 $((${{ matrix.burn }} * $(getconf _NPROCESSORS_ONLN 2>/dev/null || echo 4)))); do (while :; do :; done) & PIDS="$PIDS $!"; done
           fi
           cd pkg/mcp
@@ -69,3 +79,22 @@ jobs:
           echo 'RESULT panic or fatal:'; grep -nE -A25 '^(panic|fatal|runtime:|SIG|Exit)' out.txt | head -60
           echo 'RESULT tail:'; tail -15 out.txt | cut -c1-300
           exit $rc
+
+  suite:
+    name: GREEN suite ${{ matrix.os }}
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-15-intel, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: ${{ env.GREEN }}
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - name: Full tests
+        run: go test -race -count=1 ./...
