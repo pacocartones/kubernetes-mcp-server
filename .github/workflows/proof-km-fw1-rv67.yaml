@@ -1,0 +1,70 @@
+name: Proof km-fw1 rv67
+
+on:
+  push:
+    branches:
+      - 'pc/km-FW1-rv67'
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+env:
+  MAIN: 7a6cf41f449f91773f4e739e2d471813fdbc8ae1
+  SPLIT1: 65c85e403e1954b573d31b3952daa0d8ebd16f08
+  SPLIT2: a50608ad01cb8b665a8f47c67d331a3b6e7c150a
+
+jobs:
+  probe:
+    name: probe ${{ matrix.leg }}
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        leg: [MAIN, SPLIT2]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          path: tip
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: ${{ env[matrix.leg] }}
+          path: src
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: src/go.mod
+          cache-dependency-path: src/go.sum
+      - name: Probe
+        run: |
+          cp tip/probe/zz_probe_test.go.txt src/pkg/kubernetes/watcher/zz_probe_test.go
+          cd src
+          echo "HEAD $(git rev-parse HEAD)"
+          go test -race -count=3 -v -run TestReviewProbe ./pkg/kubernetes/watcher > out.txt 2>&1; rc=$?
+          grep PROBE out.txt | sed 's/^.*PROBE/PROBE/' | sort | uniq -c
+          echo "RACES $(grep -c 'DATA RACE' out.txt) rc=$rc"
+          tail -5 out.txt
+          exit $rc
+
+  first-commit:
+    name: first commit alone ${{ matrix.cmd }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        cmd: [build, test]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: ${{ env.SPLIT1 }}
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - run: git rev-parse HEAD && make ${{ matrix.cmd }} && git diff --stat --exit-code

@@ -1,0 +1,182 @@
+package watcher
+
+import (
+	"encoding/json"
+	"errors"
+	"net/http"
+	"net/http/httptest"
+	"slices"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/client-go/discovery"
+	"k8s.io/client-go/discovery/cached/memory"
+	"k8s.io/client-go/rest"
+)
+
+type cluster struct {
+	mu     sync.Mutex
+	groups []string
+	fail   func(poll int32) bool
+	flap   bool
+	polls  atomic.Int32
+}
+
+func (c *cluster) set(g ...string) { c.mu.Lock(); c.groups = g; c.mu.Unlock() }
+func (c *cluster) get() []string   { c.mu.Lock(); defer c.mu.Unlock(); return slices.Clone(c.groups) }
+
+func (c *cluster) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Content-Type", "application/json")
+	if c.fail != nil && c.fail(c.polls.Load()) {
+		w.WriteHeader(http.StatusInternalServerError)
+		return
+	}
+	switch p := r.URL.Path; {
+	case p == "/api":
+		_ = json.NewEncoder(w).Encode(metav1.APIVersions{TypeMeta: metav1.TypeMeta{Kind: "APIVersions"}})
+	case p == "/apis":
+		l := metav1.APIGroupList{TypeMeta: metav1.TypeMeta{Kind: "APIGroupList", APIVersion: "v1"}}
+		g := c.get()
+		if c.flap && c.polls.Load()%2 == 1 {
+			g = append(g, "flap")
+		}
+		for _, n := range g {
+			v := metav1.GroupVersionForDiscovery{GroupVersion: n + "/v1", Version: "v1"}
+			l.Groups = append(l.Groups, metav1.APIGroup{Name: n, Versions: []metav1.GroupVersionForDiscovery{v}, PreferredVersion: v})
+		}
+		_ = json.NewEncoder(w).Encode(l)
+	default:
+		_ = json.NewEncoder(w).Encode(metav1.APIResourceList{TypeMeta: metav1.TypeMeta{Kind: "APIResourceList", APIVersion: "v1"}, GroupVersion: strings.TrimPrefix(p, "/apis/")})
+	}
+}
+
+type counting struct {
+	discovery.CachedDiscoveryInterface
+	c *cluster
+}
+
+func (d counting) Invalidate() { d.c.polls.Add(1); d.CachedDiscoveryInterface.Invalidate() }
+
+type rig struct {
+	*cluster
+	d       counting
+	w       *ClusterState
+	calls   atomic.Int32
+	mu      sync.Mutex
+	applied []string
+}
+
+func (r *rig) read() []string {
+	out := []string{}
+	if l, err := r.d.ServerGroups(); err == nil {
+		for _, g := range l.Groups {
+			out = append(out, g.Name)
+		}
+	}
+	return out
+}
+func (r *rig) apply() { a := r.read(); r.mu.Lock(); r.applied = a; r.mu.Unlock() }
+
+// waitPoll returns after one more poll has completed its capture.
+func (r *rig) waitPoll() {
+	p := r.polls.Load()
+	for r.polls.Load() == p {
+		time.Sleep(time.Millisecond)
+	}
+	time.Sleep(40 * time.Millisecond)
+}
+
+func run(t *testing.T, name string, c *cluster, onChange func(r *rig, n int32) error, drive func(r *rig), settle time.Duration) {
+	t.Run(name, func(t *testing.T) {
+		if c.groups == nil {
+			c.groups = []string{"apps"}
+		}
+		srv := httptest.NewServer(c)
+		defer srv.Close()
+		r := &rig{cluster: c}
+		r.d = counting{memory.NewMemCacheClient(discovery.NewDiscoveryClientForConfigOrDie(&rest.Config{Host: srv.URL})), c}
+		r.w = NewClusterState(t.Context(), r.d, 150*time.Millisecond, 10*time.Millisecond)
+		r.apply()
+		r.w.Watch(t.Context(), func() error { return onChange(r, r.calls.Add(1)) })
+		drive(r)
+		time.Sleep(settle)
+		mid := r.calls.Load()
+		time.Sleep(settle)
+		r.w.Close()
+		r.mu.Lock()
+		stale := !slices.Equal(r.applied, r.get())
+		r.mu.Unlock()
+		t.Logf("PROBE %-26s polls=%d reloads=%d in_last_half=%d stale=%v", name, r.polls.Load(), r.calls.Load(), r.calls.Load()-mid, stale)
+	})
+}
+
+func TestReviewProbe(t *testing.T) {
+	plain := func(r *rig, _ int32) error { r.apply(); return nil }
+	x := func(r *rig) { r.set("apps", "x") }
+	s := 1200 * time.Millisecond
+	run(t, "one-change", &cluster{}, plain, x, s)
+	run(t, "two-changes-in-a-row", &cluster{}, plain, func(r *rig) { r.set("apps", "x"); r.waitPoll(); r.set("apps", "x", "y") }, s)
+	run(t, "slow-reload-stable", &cluster{}, func(r *rig, _ int32) error { r.apply(); time.Sleep(500 * time.Millisecond); return nil }, x, s)
+	run(t, "changed-back-during-reload", &cluster{}, func(r *rig, n int32) error {
+		r.apply()
+		if n == 1 {
+			r.set("apps")
+			r.waitPoll()
+		}
+		return nil
+	}, x, s)
+	run(t, "other-change-during-reload", &cluster{}, func(r *rig, n int32) error {
+		r.apply()
+		if n == 1 {
+			r.set("apps", "x", "y")
+			r.waitPoll()
+		}
+		return nil
+	}, x, s)
+	run(t, "three-flips-over-reload", &cluster{}, func(r *rig, n int32) error {
+		if n == 1 {
+			r.set("apps")
+			r.waitPoll()
+			r.apply()
+			// restored just after this callback, before the next poll
+			time.AfterFunc(40*time.Millisecond, func() { r.set("apps", "x") })
+			return nil
+		}
+		r.apply()
+		return nil
+	}, x, s)
+	run(t, "one-failed-poll", &cluster{fail: func(p int32) bool { return p == 2 }}, plain, func(*rig) {}, s)
+	blip := func() *cluster {
+		var last, hits atomic.Int32
+		return &cluster{fail: func(p int32) bool { // only the first requests of each odd poll fail
+			if last.Swap(p) != p {
+				hits.Store(0)
+			}
+			return p%2 == 1 && hits.Add(1) <= 2
+		}}
+	}
+	run(t, "every-other-poll-fails", blip(), plain, func(*rig) {}, s)
+	run(t, "api-server-down", &cluster{fail: func(p int32) bool { return p >= 2 }}, plain, func(*rig) {}, s)
+	run(t, "flapping-group", &cluster{flap: true}, plain, func(*rig) {}, s)
+	run(t, "reload-fails-3-times", &cluster{}, func(r *rig, n int32) error {
+		if n <= 3 {
+			return errors.New("no")
+		}
+		r.apply()
+		return nil
+	}, x, s)
+	run(t, "reload-always-fails", &cluster{}, func(*rig, int32) error { return errors.New("no") }, x, s)
+	run(t, "close-during-reload", &cluster{}, func(r *rig, _ int32) error { time.Sleep(400 * time.Millisecond); r.apply(); return nil }, func(r *rig) {
+		r.set("apps", "x")
+		for r.calls.Load() == 0 {
+			time.Sleep(time.Millisecond)
+		}
+		b := time.Now()
+		r.w.Close()
+		t.Logf("PROBE close returned after %v", time.Since(b).Round(10*time.Millisecond))
+	}, s)
+}
