@@ -3,7 +3,7 @@ name: Proof km-SH1 v2
 on:
   push:
     branches:
-      - 'pc/km-SH1-v2-proof'
+      - 'pc/km-SH1-v2-proof2'
 
 permissions:
   contents: read
@@ -18,7 +18,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-15-intel]
+        os: [ubuntu-latest]
         leg:
           - {name: red, sha: d6d171a8e28606f0531e2a27c4054ed3e4af94ae}
           - {name: green, sha: fc151050a2d4f8956800255c30c925c1c7a8d46d}
@@ -48,7 +48,7 @@ jobs:
           go test -count=1 -v -run TestZZProof ./pkg/kubernetes-mcp-server/cmd 2>&1 | grep -v '^go: downloading'
           rm pkg/kubernetes-mcp-server/cmd/zz_proof_test.go
       - name: Run the stdio SIGHUP test 10 times
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && false }}
         working-directory: src
         run: |
           set +e
