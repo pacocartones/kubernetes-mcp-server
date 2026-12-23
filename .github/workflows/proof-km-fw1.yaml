@@ -13,10 +13,9 @@ defaults:
     shell: bash
 
 env:
-  RED: 7a6cf41f449f91773f4e739e2d471813fdbc8ae1
-  GREEN: c387ce7466cfb017785b2e75b4ed1bd327867dc4
-  OLDFIX: e8f7e7e267bc53075e63fd5c86ca7b20efb38324
-  REVERT: 0ed59d1a82804fd1ba897a72c8734f709ba78ac1
+  RED: 42538a2a95cfc628840d22192d8ed41f05e28790
+  GREEN: 030b3093a2065192180a37fb8eb7f6dc485c7285
+  REVERT: 57284e3e15970006ea17b7e502a0b8f7f04d0918
   T: TestWatchClusterState/TestDetectsMetricsServerClusterStateChange
 
 jobs:
@@ -27,18 +26,19 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - {leg: RED, os: ubuntu-latest, mode: load, burn: 3}
-          - {leg: RED, os: macos-15-intel, mode: load, burn: 3}
-          - {leg: RED, os: windows-latest, mode: load, burn: 1}
           - {leg: GREEN, os: ubuntu-latest, mode: load, burn: 3}
-          - {leg: GREEN, os: macos-15-intel, mode: load, burn: 3}
-          - {leg: GREEN, os: windows-latest, mode: load, burn: 1}
-          - {leg: OLDFIX, os: windows-latest, mode: load, burn: 1}
-          - {leg: REVERT, os: ubuntu-latest, mode: slow-poll, burn: 0}
-          - {leg: REVERT, os: windows-latest, mode: load, burn: 1}
           - {leg: GREEN, os: ubuntu-latest, mode: slow-poll, burn: 0}
+          - {leg: RED, os: ubuntu-latest, mode: unit, burn: 0}
+          - {leg: GREEN, os: ubuntu-latest, mode: unit, burn: 0}
+          - {leg: GREEN, os: macos-15-intel, mode: load, burn: 3}
           - {leg: GREEN, os: macos-15-intel, mode: slow-poll, burn: 0}
+          - {leg: RED, os: macos-15-intel, mode: unit, burn: 0}
+          - {leg: GREEN, os: macos-15-intel, mode: unit, burn: 0}
+          - {leg: GREEN, os: windows-latest, mode: load, burn: 1}
           - {leg: GREEN, os: windows-latest, mode: slow-poll, burn: 0}
+          - {leg: RED, os: windows-latest, mode: unit, burn: 0}
+          - {leg: GREEN, os: windows-latest, mode: unit, burn: 0}
+          - {leg: REVERT, os: ubuntu-latest, mode: unit, burn: 0}
           - {leg: GREEN, os: ubuntu-latest, mode: mutant-tools-never-removed, burn: 0}
           - {leg: GREEN, os: ubuntu-latest, mode: mutant-second-reload-lost, burn: 0}
     runs-on: ${{ matrix.os }}
@@ -58,10 +58,19 @@ jobs:
             mutant-second-reload-lost) sed -i.bak 's/^\t\t\t\tif changed {$/\t\t\t\tif changed \&\& len(current.apiGroups) >= len(w.lastKnownState.apiGroups) {/' pkg/kubernetes/watcher/cluster.go ;;
           esac
           git diff --stat; git diff -U0 | grep -E '^[+-]' || true
-          if [ "${{ matrix.mode }}" != load ]; then ! git diff --quiet; fi
+          if [ "${{ matrix.mode }}" != load ] && [ "${{ matrix.mode }}" != unit ]; then ! git diff --quiet; fi
       - name: Repeat the test
         run: |
           set +e
+          if [ "${{ matrix.mode }}" = unit ]; then
+            go test -race -count=10 -v -run 'TestClusterState/TestWatch' ./pkg/kubernetes/watcher > out.txt 2>&1; rc=$?
+            echo "RESULT head=$(git rev-parse HEAD) count=10 rc=$rc"
+            echo "RESULT whole test PASS=$(grep -cE -- '--- PASS: TestClusterState/TestWatch ' out.txt) FAIL=$(grep -cE -- '--- FAIL: TestClusterState/TestWatch ' out.txt)"
+            echo "RESULT removal PASS=$(grep -cE -- '--- PASS: .*/reloads_again' out.txt) FAIL=$(grep -cE -- '--- FAIL: .*/reloads_again' out.txt)"
+            echo "RESULT failing lines:"; grep -E -- '--- FAIL: TestClusterState/TestWatch/' out.txt | sed 's/ (.*//' | sort | uniq -c; grep -A7 -E '^ +cluster_test.go:[0-9]+' out.txt | head -9
+            echo "RESULT panic or fatal:"; tail -4 out.txt
+            exit $rc
+          fi
           go test -race -c -o watch.test.exe ./pkg/mcp || exit 9
           COUNT=10; PIDS=
           if [ "${{ matrix.mode }}" = load ]; then
