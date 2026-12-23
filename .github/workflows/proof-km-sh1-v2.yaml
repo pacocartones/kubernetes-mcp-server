@@ -3,7 +3,7 @@ name: Proof km-SH1 v2
 on:
   push:
     branches:
-      - 'pc/km-SH1-v2-proof2'
+      - 'pc/km-SH1-v2-proof3'
 
 permissions:
   contents: read
@@ -18,7 +18,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest]
+        os: [ubuntu-latest, macos-15-intel]
         leg:
           - {name: red, sha: d6d171a8e28606f0531e2a27c4054ed3e4af94ae}
           - {name: green, sha: fc151050a2d4f8956800255c30c925c1c7a8d46d}

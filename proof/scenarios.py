@@ -69,16 +69,17 @@ time.sleep(60)
 os.environ["INIT"] = os.path.join(TMP, "init"); open(os.environ["INIT"], "w").write(INIT)
 cl = os.path.join(TMP, "client.py"); open(cl, "w").write(CLIENT)
 
-os.environ["ERRLOG"] = os.path.join(TMP, "err")
-def tail(n):
-    print(f"--- stderr {n}"); print("\n".join(l[:300] for l in open(os.environ["ERRLOG"], errors="replace").read().splitlines()[-8:]), flush=True)
-b = copy("cs"); fate("5 client ignores SIGHUP and lives on", b, in_terminal([sys.executable, cl, "survive", b])); tail(5)
-b = copy("lk"); fate("6 client dies, a detached helper keeps the write end of stdin", b, in_terminal([sys.executable, cl, "leak", b])); tail(6)
-b = copy("lkcfg"); fate("7 the same with --config", b, in_terminal([sys.executable, cl, "leak", b, "--config", CFG])); tail(7)
-b = copy("lb"); fate("6b as 6, the helper also keeps the read end of stdout", b, in_terminal([sys.executable, cl, "leakboth", b])); tail("6b")
-b = copy("lbcfg"); fate("7b as 7, the helper also keeps the read end of stdout", b, in_terminal([sys.executable, cl, "leakboth", b, "--config", CFG])); tail("7b")
-b = copy("cfg")
-p = subprocess.Popen([b, "--config", CFG], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
-p.stdin.write(INIT.encode()); p.stdin.flush(); p.stdout.readline()
-threading.Thread(target=p.wait, daemon=True).start()
-fate("12 SIGHUP with --config, client alive", b, lambda: p.send_signal(signal.SIGHUP))
+w = os.path.join(TMP, "npm"); osn = "darwin" if sys.platform == "darwin" else "linux"
+arch = "arm64" if os.uname().machine in ("arm64", "aarch64") else "amd64"
+n = f"kubernetes-mcp-server-{osn}-{arch}"
+d = os.path.join(w, "node_modules", n, "bin"); os.makedirs(d); shutil.copy(BIN, os.path.join(d, n))
+shutil.copy(os.path.join(os.environ["REPO"], "npm/kubernetes-mcp-server/bin/index.js"), os.path.join(w, "index.js"))
+def show(when):
+    out = subprocess.run(["ps", "-A", "-o", "pid=,ppid=,stat=,command="], capture_output=True, text=True).stdout
+    for l in out.splitlines():
+        if "kubernetes-mcp-server-" in l or "index.js" in l: print("PS", when, l[:200], flush=True)
+for i in range(3):
+    close = in_terminal(["node", os.path.join(w, "index.js")])
+    show("before"); close(); time.sleep(5); show("after 5s"); time.sleep(5); show("after 10s")
+    for q in pids("node " + w) + pids(os.path.realpath(w)) + pids(w): os.kill(q, signal.SIGKILL)
+    print("RESULT round", i, "done", flush=True); time.sleep(1)
